@@ -1,0 +1,85 @@
+name: Build MyPaceWB
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: version
+        name: Identify release requests
+        shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $tag = ''
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              $tag = $env:GITHUB_REF_NAME
+            } elseif ($env:GITHUB_REF -eq 'refs/heads/main' -and $env:MESSAGE.Trim() -cmatch '^Release (v\d+\.\d+\.\d+)$') {
+              $tag = $Matches[1]
+            }
+          }
+          if ($tag -and $tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - id: package
+        name: Compile, test and package
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          ./BuildTools/Build.ps1
+      - name: Save the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: MyPaceWB-win-x64
+          path: ${{ steps.package.outputs.dist }}/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  prerelease:
+    needs: build
+    if: github.event_name == 'push' && needs.build.outputs.tag != '' && github.repository == 'niujiao1121/MyPaceWB'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: release-${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: Releases
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: MyPaceWB-win-x64
+          path: dist
+      - name: Publish both packages as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          full="dist/MyPaceWB-$version-Full-win-x64.zip"
+          plugin="dist/MyPaceWB-$version-Plugin-win-x64.zip"
+          test -s "$full" && test -s "$plugin" && test -s "Releases/$TAG.md"
+          sha256sum "$full" "$plugin"
+          gh release create "$TAG" "$full" "$plugin" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "MyPaceWB $TAG" --notes-file "Releases/$TAG.md"
