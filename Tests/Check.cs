@@ -24,7 +24,7 @@ class Check
         var pack=mod.GetType("MyPaceWB.InterfaceText",true);
         var labels=mod.GetType("MyPaceWB.Label",true);
         var names=Enum.GetNames(language);
-        var titles=new HashSet<string>();
+        var scopeCaptions=new HashSet<string>();
         int cells=0;
         foreach(string name in names) {
             if(name=="None") continue;
@@ -34,14 +34,14 @@ class Check
                 if(label=="Dynamic") continue;
                 string value=(string)pack.GetProperty("Item",Any).GetValue(p,new object[]{Enum.Parse(labels,label)});
                 Require(!String.IsNullOrWhiteSpace(value) && value.IndexOf('\ufffd')<0,"missing: "+name+" "+label);
-                if (label=="Title") titles.Add(value);
+                if (label=="Scope") scopeCaptions.Add(value);
                 cells++;
             }
             string ev=(-.35f).ToString("+0.00;-0.00;0.00",culture);
             Require(ev==((name=="Portuguese"||name=="Russian")?"-0,35":"-0.35"),name+" EV");
             Console.WriteLine(name+" "+culture.Name+" "+ev);
         }
-        Require(titles.Count==7 && cells==126,"translation coverage");
+        Require(scopeCaptions.Count==7 && cells==147,"translation coverage");
         foreach(int n in new[]{0,888}) {
             var unknown=pack.GetMethod("For",Any).Invoke(null,new object[]{Enum.ToObject(language,n)});
             Require(((CultureInfo)pack.GetField("Culture",Any).GetValue(unknown)).Name=="en-US","fallback");

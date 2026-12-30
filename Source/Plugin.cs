@@ -9,11 +9,11 @@ using UnityEngine.Rendering.Universal;
 
 namespace MyPaceWB
 {
-    [BepInPlugin("local.chill.mypacewb", "My Pace White Balance", "0.0.1")]
+    [BepInPlugin("local.chill.mypacewb", "My Pace White Balance", "0.0.2")]
     [BepInProcess("Chill With You.exe")]
     public sealed partial class Plugin : BaseUnityPlugin
     {
-        ConfigEntry<bool> on, auto;
+        ConfigEntry<bool> on, auto, allModes;
         ConfigEntry<float> strength, warmth, tint, exposure;
         RoomGameManager room;
         RoomCameraManager manager;
@@ -21,10 +21,10 @@ namespace MyPaceWB
         Camera cam;
         UniversalAdditionalCameraData data;
         FieldInfo serviceField, cameraField;
-        bool active, forced, pending, applied, measured, failed, sampled;
+        bool forced, pending, failed, sampled;
 
-        float nextFind, nextSample, targetR, targetB, r, b;
-        int generation;
+        float nextFind, nextSample;
+        readonly CorrectionTransition transition = new CorrectionTransition();
         readonly Meter meter = new Meter();
         RenderTexture small;
         GradePass grade;
@@ -42,7 +42,8 @@ namespace MyPaceWB
         {
             gameObject.hideFlags |= HideFlags.HideAndDontSave;
             DontDestroyOnLoad(gameObject);
-            on = Config.Bind("Balance", "Enabled", true, "F9 toggles correction in My Pace.");
+            on = Config.Bind("Balance", "Enabled", true, "F9 toggles correction within the selected scope.");
+            allModes = Config.Bind("Balance", "AllRoomModes", false, "Apply to the room camera in every mode instead of Side by Side only.");
             auto = Config.Bind("Balance", "Auto", true, "Estimate the illuminant from the room camera.");
             strength = SliderSetting("Strength", 0.70f, 0, 1, "Automatic correction strength.");
             warmth = SliderSetting("Warmth", 0, -75, 75, "Negative is cooler.");
@@ -69,14 +70,15 @@ namespace MyPaceWB
             Logger.LogInfo("Grade and sample passes configured for non-native execution.");
             RenderPipelineManager.beginCameraRendering += BeginCamera;
             RenderPipelineManager.endCameraRendering += EndCamera;
-            Logger.LogInfo("Ready. My Pace only. F8 graphics settings, F9 bypass. Async readback: " + SystemInfo.supportsAsyncGPUReadback);
+            Logger.LogInfo("Ready. All room modes: " + allModes.Value + ". F8 settings, F9 bypass. Async readback: " + SystemInfo.supportsAsyncGPUReadback);
         }
         void LateUpdate()
         {
             UpdateSettings();
             if (failed) return;
             try {
-                if (!room || !manager || activity == null || !cam) {
+                bool all = allModes.Value;
+                if (!room || !manager || (!all && activity == null) || !cam || !data || manager.RoomCamera != cam) {
                     StopCorrection();
                     if (Time.unscaledTime < nextFind) return;
                     nextFind = Time.unscaledTime + 1;
@@ -84,7 +86,7 @@ namespace MyPaceWB
                     if (!room) return;
                     manager = cameraField.GetValue(room) as RoomCameraManager;
                     activity = serviceField.GetValue(room) as HeroineActivityService;
-                    if (!manager || activity == null || !manager.RoomCamera) {
+                    if (!manager || (!all && activity == null) || !manager.RoomCamera) {
                         return;
                     }
                     cam = manager.RoomCamera;
@@ -92,18 +94,18 @@ namespace MyPaceWB
                     Logger.LogInfo("Room connected: " + cam.name + ", pipeline=" +
                         GraphicsSettings.currentRenderPipeline + ", PP=" + (data && data.renderPostProcessing));
                 }
-                if (!on.Value || !room.isActiveAndEnabled || !activity.IsShownAsMyPace ||
-                    !cam.isActiveAndEnabled || !data) { StopCorrection(); return; }
-                if (!active) {
-                    active = true;
-                    forced = !data.renderPostProcessing;
-                    if (forced) data.renderPostProcessing = true;
-                    nextSample = Time.unscaledTime + .25f;
-                    Logger.LogInfo("My Pace entered. Camera correction active.");
+                if (!room.isActiveAndEnabled || !cam.isActiveAndEnabled || !data) {
+                    StopCorrection();
+                    return;
                 }
-                float t = 1 - Mathf.Exp(-Mathf.Min(.1f, Time.unscaledDeltaTime) * 1.55f);
-                r = Mathf.Lerp(r, targetR, t);
-                b = Mathf.Lerp(b, targetB, t);
+                int previous = transition.Generation;
+                transition.Step(Time.unscaledTime, Time.unscaledDeltaTime, on.Value, all,
+                    !all && activity.IsShownAsMyPace, auto.Value && SystemInfo.supportsAsyncGPUReadback,
+                    strength.Value, warmth.Value, tint.Value, exposure.Value);
+                if (transition.Generation != previous) { nextSample = 0; sampled = false; }
+                if (transition.Weight > 0) {
+                    if (!data.renderPostProcessing) { data.renderPostProcessing = true; forced = true; }
+                } else ReleasePostProcessing();
             } catch (Exception ex) { Fail(ex); }
         }
         void Fail(Exception ex)
@@ -115,21 +117,23 @@ namespace MyPaceWB
         void StopCorrection()
         {
             Restore();
-            if (!active) return;
+            ReleasePostProcessing();
+            transition.Reset();
+        }
+        void ReleasePostProcessing()
+        {
             if (forced && data) data.renderPostProcessing = false;
-            active = forced = applied = measured = sampled = false;
-            generation++;
-            r = b = targetR = targetB = 0;
-            Logger.LogInfo("Original grading restored.");
+            forced = false;
         }
         void BeginCamera(ScriptableRenderContext context, Camera current)
         {
-            if (!active || current != cam || !data) return;
+            if (current != cam || !data || failed) return;
             try {
                 Restore();
+                if (transition.Weight == 0 && !transition.Metering) return;
                 var renderer = data.scriptableRenderer;
-                renderer.EnqueuePass(grade);
-                if (auto.Value && !pending && SystemInfo.supportsAsyncGPUReadback && Time.unscaledTime >= nextSample) {
+                if (transition.Weight > 0) renderer.EnqueuePass(grade);
+                if (transition.Metering && !pending && Time.unscaledTime >= nextSample) {
                     nextSample = Time.unscaledTime + .85f;
                     renderer.EnqueuePass(sample);
                 }
@@ -146,28 +150,26 @@ namespace MyPaceWB
             public GradePass(Plugin p) { owner = p; renderPassEvent = RenderPassEvent.BeforeRendering; }
             public override void Execute(ScriptableRenderContext context, ref RenderingData frame)
             {
-                if (owner.active && frame.cameraData.camera == owner.cam) {
+                if (owner.transition.Weight > 0 && frame.cameraData.camera == owner.cam) {
                     try { owner.Apply(); } catch (Exception ex) { owner.Fail(ex); }
                 }
             }
         }
         void Apply()
         {
+            // A duplicate pass must not multiply the same stack twice.
+            if (mix || color) return;
             var stack = VolumeManager.instance.stack;
             var m = stack.GetComponent<ChannelMixer>();
             var c = stack.GetComponent<ColorAdjustments>();
             if (!m || !c) return;
-            float gr, gg, gb;
-            float a = auto.Value ? strength.Value : 0;
-            Meter.Gains(r*a, b*a, warmth.Value, tint.Value, out gr, out gg, out gb);
             oldR = m.redOutRedIn.value; oldG = m.greenOutGreenIn.value;
             oldB = m.blueOutBlueIn.value; oldEv = c.postExposure.value;
             mix = m; color = c;
-            m.redOutRedIn.value = oldR * gr;
-            m.greenOutGreenIn.value = oldG * gg;
-            m.blueOutBlueIn.value = oldB * gb;
-            c.postExposure.value = oldEv + exposure.Value;
-            if (!applied) { applied = true; Logger.LogInfo("Room grading pass executed."); }
+            m.redOutRedIn.value = oldR * transition.Red;
+            m.greenOutGreenIn.value = oldG * transition.Green;
+            m.blueOutBlueIn.value = oldB * transition.Blue;
+            c.postExposure.value = oldEv + transition.Exposure;
         }
         void Restore()
         {
@@ -188,7 +190,7 @@ namespace MyPaceWB
             }
             public override void Execute(ScriptableRenderContext context, ref RenderingData frame)
             {
-                if (!owner.active || owner.pending || frame.cameraData.camera != owner.cam) return;
+                if (!owner.transition.Metering || owner.pending || frame.cameraData.camera != owner.cam) return;
                 try { owner.Sample(context, frame.cameraData.renderer.cameraColorTargetHandle.nameID); }
                 catch (Exception ex) { owner.Fail(ex); }
             }
@@ -200,13 +202,13 @@ namespace MyPaceWB
                 small.name = "MyPaceWB meter";
                 small.Create();
             }
-            int id = generation;
+            int id = transition.Generation;
             var cmd = CommandBufferPool.Get("My Pace WB sample");
             try {
                 cmd.Blit(source, new RenderTargetIdentifier(small));
                 cmd.RequestAsyncReadback(small, 0, TextureFormat.RGBA32, delegate(AsyncGPUReadbackRequest result) {
                     pending = false;
-                    if (!this || !active || id != generation) return;
+                    if (!this || !transition.Metering || id != transition.Generation) return;
                     try {
                         if (result.hasError) {
                             if (!sampled) Logger.LogWarning("Readback unavailable. Manual sliders remain available.");
@@ -220,9 +222,8 @@ namespace MyPaceWB
                         }
                         float nr, nb;
                         if (meter.Estimate(out nr, out nb)) {
-                            if (!measured) Logger.LogInfo("Auto WB metered " + meter.Count + " pixels, log R/B " + nr + ", " + nb);
-                            measured = true;
-                            targetR = nr; targetB = nb;
+                            if (!transition.Measured) Logger.LogInfo("Auto WB metered " + meter.Count + " pixels, log R/B " + nr + ", " + nb);
+                            transition.Accept(id, Time.unscaledTime, nr, nb);
                         } else if (!sampled) Logger.LogInfo("Waiting for neutral pixels.");
                         sampled = true;
                     } catch (Exception ex) { Fail(ex); }

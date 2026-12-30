@@ -27,9 +27,9 @@ $names = @(
     'UnityEngine.UI', 'UnityEngine.UIModule', 'Unity.TextMeshPro', 'R3', 'R3.Unity'
 )
 $refs = $names | ForEach-Object { "/reference:$managed\$_.dll" }
-$src = Get-ChildItem -LiteralPath Source -File -Filter '*.cs' | ForEach-Object FullName
+$src = Get-ChildItem -LiteralPath Source -File -Filter '*.cs' | Sort-Object Name | ForEach-Object FullName
 $dir = New-Item -ItemType Directory -Path build -Force
-$dll = Join-Path $dir.FullName 'MyPaceWB-0.0.1.dll'
+$dll = Join-Path $dir.FullName 'MyPaceWB-0.0.2.dll'
 & $csc /nologo /noconfig /nostdlib+ /codepage:65001 /optimize+ /target:library "/out:$dll" "/reference:$core\BepInEx.dll" $refs $src
 if ($LASTEXITCODE) { throw 'Plugin build failed' }
 ```
@@ -48,6 +48,26 @@ if ($LASTEXITCODE) { throw 'Test build failed' }
 if ($LASTEXITCODE) { throw 'Offline checks failed' }
 ```
 
-编译产物为 `build/MyPaceWB-0.0.1.dll`。测试通过后，仍需在游戏中确认画面、字体、渲染日志和性能。
+编译产物为 `build/MyPaceWB-0.0.2.dll`。测试通过后，仍需在游戏中确认画面、字体、渲染日志和性能。
 
-The compiled plugin is `build/MyPaceWB-0.0.1.dll`. In-game testing is still needed for image quality, fonts, rendering logs, and performance.
+The compiled plugin is `build/MyPaceWB-0.0.2.dll`. In-game testing is still needed for image quality, fonts, rendering logs, and performance.
+
+## 自动构建 · GitHub Actions
+
+`BuildTools/Build.ps1` 在 Windows 上用 PowerShell 7.2+ 运行。它校验所有外部下载的 SHA-256，使用公开依赖和仅供编译的接口声明编译源码，测试测光与布局，再打包 Full 和 Plugin。仅插件包中只有模组 DLL。两个包均不含游戏程序集或编译用的替代程序集。
+
+On Windows with PowerShell 7.2+, run `./BuildTools/Build.ps1` to reproduce the CI build. It verifies SHA-256 hashes of downloaded dependencies, compiles the source with public references and compile-only declarations, tests metering and layout, and checks each ZIP. Neither ZIP contains game assemblies or compile-only references.
+
+## 本机核验与预发布 · Verification and pre-release
+
+先按上面的说明用真实游戏程序集编译并测试，然后用 PowerShell 7 运行下方命令。核对输出后，将对应版本的指纹记录在 `BuildTools/Verified/<版本>.sha256`。该指纹仅忽略编译时间戳和模块 GUID，不会改写插件。实机验证仍需单独完成。
+
+Build and test against the installed game first. Run the following in PowerShell 7 and record the verified fingerprint in `BuildTools/Verified/<version>.sha256`. Only the compiler timestamp and module GUID are ignored. The DLL is never modified. In-game checks are separate.
+
+```powershell
+./BuildTools/Get-PluginFingerprint.ps1 -Path ./build/MyPaceWB-0.0.2.dll
+```
+
+普通提交和拉取请求只构建。推送 `vX.Y.Z` 标签，或在 main 上提交整条消息恰为 `Release vX.Y.Z` 的发布提交，会在版本、指纹和测试全部通过后，使用 `Releases/vX.Y.Z.md` 创建预发行版。两种触发方法任选其一。
+
+Ordinary commits and pull requests only build. To publish, either push a `vX.Y.Z` tag or push a commit to main whose entire message is `Release vX.Y.Z`. Choose one. The version, local fingerprint and tests must match before GitHub Actions can create the pre-release with notes from `Releases/vX.Y.Z.md`.

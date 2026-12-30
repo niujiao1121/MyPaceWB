@@ -1,8 +1,8 @@
 # MyPaceWB · Automatic white balance
 
-[简体中文](README.md) · **English**　|　Windows x64 · 0.0.1 test build
+[简体中文](README.md) · **English**　|　Windows x64 · 0.0.2 test build
 
-MyPaceWB adjusts white balance automatically in [Side by Side](https://store.steampowered.com/app/3718890/) in *Chill with You: Lo-Fi Story*. Fine-tune temperature, tint, and exposure in the game’s graphics settings. Leaving Side by Side restores the original colors.
+MyPaceWB adjusts white balance for the room camera in *Chill with You: Lo-Fi Story*. It defaults to [Side by Side](https://store.steampowered.com/app/3718890/). Choose **White balance → Apply to → All modes** to keep the correction in other room modes. You can also adjust temperature, tint, and exposure.
 
 | Original | Auto strength 70% · Exposure −0.35 EV |
 | :---: | :---: |

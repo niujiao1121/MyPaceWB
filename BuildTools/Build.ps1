@@ -56,7 +56,7 @@ Invoke-Compiler /target:library "/out:$dll" "/reference:$work/Full/BepInEx/core/
 if ([Reflection.AssemblyName]::GetAssemblyName($dll).Version.ToString(3) -ne $version) { throw 'Version mismatch' }
 Write-Host "Compiled $dll"
 
-Invoke-Compiler /target:exe "/out:$work/Portable.exe" /reference:System.dll "$root/Tests/Portable.cs" "$root/Source/Meter.cs" "$root/Source/GraphicsBounds.cs"
+Invoke-Compiler /target:exe "/out:$work/Portable.exe" /reference:System.dll "$root/Tests/Portable.cs" "$root/Source/Meter.cs" "$root/Source/GraphicsBounds.cs" "$root/Source/CorrectionTransition.cs"
 & "$work/Portable.exe"
 if ($LASTEXITCODE) { throw 'Portable checks failed' }
 $actual = & "$PSScriptRoot/Get-PluginFingerprint.ps1" -Path $dll

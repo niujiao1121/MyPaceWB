@@ -16,7 +16,7 @@ namespace MyPaceWB
         Slider source;
         TextMeshProUGUI titleSource, status;
         InteractableUI leftSource, rightSource;
-        InteractableUI yes, no, automatic, manual;
+        InteractableUI yes, no, myPaceOnly, everywhere, automatic, manual;
         Slider amount;
         Action refreshValues;
         Action refreshText;
@@ -193,17 +193,21 @@ namespace MyPaceWB
             Caption(Label.Title,44);
             yes=Choice(leftSource,Label.On,669.77f,44,delegate {on.Value=true;});
             no=Choice(rightSource,Label.Off,875.67f,44,delegate {on.Value=false;});
-            Caption(Label.Mode,105);
-            automatic=Choice(leftSource,Label.Auto,669.77f,105,delegate {auto.Value=true;});
-            manual=Choice(rightSource,Label.Manual,875.67f,105,delegate {auto.Value=false;});
-            amount=Bar(Label.Strength,166,strength,0,100,100,"0%");
-            Bar(Label.Temperature,227,warmth,-75,75,1,"+0;-0;0");
-            Bar(Label.Tint,288,tint,-60,60,1,"+0;-0;0");
-            Bar(Label.Exposure,349,exposure,-150,100,100,"+0.00;-0.00;0.00");
-            status=Caption(Label.Dynamic,410,324,420);
+            // Eight rows within the original 462-unit viewport, including F8 navigation.
+            Caption(Label.Scope,96);
+            myPaceOnly=Choice(leftSource,Label.MyPace,669.77f,96,delegate {allModes.Value=false;});
+            everywhere=Choice(rightSource,Label.AllModes,875.67f,96,delegate {allModes.Value=true;});
+            Caption(Label.Mode,148);
+            automatic=Choice(leftSource,Label.Auto,669.77f,148,delegate {auto.Value=true;});
+            manual=Choice(rightSource,Label.Manual,875.67f,148,delegate {auto.Value=false;});
+            amount=Bar(Label.Strength,200,strength,0,100,100,"0%");
+            Bar(Label.Temperature,252,warmth,-75,75,1,"+0;-0;0");
+            Bar(Label.Tint,304,tint,-60,60,1,"+0;-0;0");
+            Bar(Label.Exposure,356,exposure,-150,100,100,"+0.00;-0.00;0.00");
+            status=Caption(Label.Dynamic,408,324,420);
             status.fontSizeMax *= .86f;
-            Choice(rightSource,Label.Reset,795.8f,410,delegate {
-                on.Value=true;auto.Value=true;strength.Value=.70f;
+            Choice(rightSource,Label.Reset,795.8f,408,delegate {
+                on.Value=true;allModes.Value=false;auto.Value=true;strength.Value=.70f;
                 warmth.Value=0;tint.Value=0;exposure.Value=-.35f;
             },283.1f);
             group.SetActive(true);
@@ -291,13 +295,15 @@ namespace MyPaceWB
                 if(!wasVisible || refresh) {
                     refresh=false;wasVisible=true;
                     yes.SetUseUI(on.Value,true);no.SetUseUI(!on.Value,true);
+                    myPaceOnly.SetUseUI(!allModes.Value,true);everywhere.SetUseUI(allModes.Value,true);
                     automatic.SetUseUI(auto.Value,true);manual.SetUseUI(!auto.Value,true);
                     amount.interactable=auto.Value;
                     refreshValues();
                 }
-                string message=words[failed ? Label.Paused : !on.Value ? Label.Original : !active ? Label.Waiting :
+                string message=words[failed ? Label.Paused : !on.Value ? Label.Original :
+                    !transition.Requested ? (allModes.Value ? Label.Paused : Label.Waiting) :
                     !auto.Value ? Label.ManualStatus : !SystemInfo.supportsAsyncGPUReadback ? Label.ManualOnly :
-                    measured ? Label.Active : Label.Measuring];
+                    transition.Measured ? Label.Active : Label.Measuring];
                 if(message!=lastStatus) { lastStatus=message;status.text=message; }
             } catch(Exception ex) {
                 uiError=true;RemoveSettings();
